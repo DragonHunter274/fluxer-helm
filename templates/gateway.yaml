@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+{{- $publicUrl := include "fluxer.publicUrl" . }}
+{{ include "fluxer.deployment" (dict
+  "name"           "gateway"
+  "image"          "fluxer-gateway"
+  "replicas"       .Values.gateway.replicas
+  "port"           8080
+  "startupSeconds" 60
+  "extraEnv"       (list
+    (dict "name" "FLUXER_GATEWAY_PORT"                  "value" "8080")
+    (dict "name" "FLUXER_GATEWAY_LOGGER_LEVEL"          "value" "info")
+    (dict "name" "FLUXER_GATEWAY_MEDIA_PROXY_ENDPOINT"  "value" (printf "%s/media" $publicUrl))
+    (dict "name" "FLUXER_GATEWAY_STATIC_CDN_ENDPOINT"   "value" $publicUrl)
+  )
+  "resources"      .Values.gateway.resources
+  "context"        .
+) }}
+---
+{{ include "fluxer.service" (dict "name" "gateway" "port" 8080 "context" .) }}

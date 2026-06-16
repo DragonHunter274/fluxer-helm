@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Creates the required S3 buckets in SeaweedFS after install/upgrade.
+# Runs as a Helm hook so it fires after all resources are deployed.
+# The loop retries until SeaweedFS is ready before creating buckets.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seaweedfs-init
+  namespace: {{ include "fluxer.namespace" . }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+    {{- include "fluxer.selectorLabels" (dict "name" "seaweedfs-init" "context" .) | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        {{- include "fluxer.labels" . | nindent 8 }}
+        {{- include "fluxer.selectorLabels" (dict "name" "seaweedfs-init" "context" .) | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: false
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: seaweedfs-init
+          image: {{ .Values.seaweedfs.image.repository }}:{{ .Values.seaweedfs.image.tag }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              echo "Waiting for SeaweedFS master to be ready..."
+              for i in $(seq 1 60); do
+                echo "s3.bucket.create -name fluxer" | weed shell -master=seaweedfs:9333 >/dev/null 2>&1 && break || sleep 2
+              done
+              for bucket in fluxer fluxer-uploads fluxer-downloads fluxer-reports fluxer-harvests; do
+                echo "Creating bucket: $bucket"
+                echo "s3.bucket.create -name $bucket" | weed shell -master=seaweedfs:9333 || true
+              done
+              echo "Buckets ready."

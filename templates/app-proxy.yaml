@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+{{- $publicUrl := include "fluxer.publicUrl" . }}
+{{ include "fluxer.deployment" (dict
+  "name"     "app-proxy"
+  "image"    "fluxer-app-proxy-self-hosted"
+  "replicas" .Values.appProxy.replicas
+  "port"     8080
+  "noProbe"  true
+  "extraEnv" (list
+    (dict "name" "FLUXER_APP_PROXY_HOST"                "value" "0.0.0.0")
+    (dict "name" "FLUXER_APP_PROXY_PORT"                "value" "8080")
+    (dict "name" "PUBLIC_BOOTSTRAP_API_ENDPOINT"        "value" "/api")
+    (dict "name" "PUBLIC_BOOTSTRAP_API_PUBLIC_ENDPOINT" "value" (printf "%s/api" $publicUrl))
+    (dict "name" "DISCOVERY_UPSTREAM_URL"               "value" "http://api:8080/.well-known/fluxer")
+  )
+  "resources" .Values.appProxy.resources
+  "context"   .
+) }}
+---
+{{ include "fluxer.service" (dict "name" "app-proxy" "port" 8080 "context" .) }}

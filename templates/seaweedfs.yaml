@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# SeaweedFS in combined server mode with S3 API on port 8333
+# master on port 9333, filer on port 8888
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: seaweedfs
+  namespace: {{ include "fluxer.namespace" . }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+    {{- include "fluxer.selectorLabels" (dict "name" "seaweedfs" "context" .) | nindent 4 }}
+spec:
+  serviceName: seaweedfs
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "fluxer.selectorLabels" (dict "name" "seaweedfs" "context" .) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fluxer.labels" . | nindent 8 }}
+        {{- include "fluxer.selectorLabels" (dict "name" "seaweedfs" "context" .) | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: false
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: seaweedfs
+          image: {{ .Values.seaweedfs.image.repository }}:{{ .Values.seaweedfs.image.tag }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+          command: ["server", "-s3", "-dir=/data"]
+          ports:
+            - name: master
+              containerPort: 9333
+              protocol: TCP
+            - name: s3
+              containerPort: 8333
+              protocol: TCP
+            - name: filer
+              containerPort: 8888
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /
+              port: master
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /
+              port: master
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            {{- toYaml .Values.seaweedfs.resources | nindent 12 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- if .Values.seaweedfs.persistence.storageClass }}
+        storageClassName: {{ .Values.seaweedfs.persistence.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.seaweedfs.persistence.size }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: seaweedfs
+  namespace: {{ include "fluxer.namespace" . }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+    {{- include "fluxer.selectorLabels" (dict "name" "seaweedfs" "context" .) | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "fluxer.selectorLabels" (dict "name" "seaweedfs" "context" .) | nindent 4 }}
+  ports:
+    - name: master
+      port: 9333
+      targetPort: master
+      protocol: TCP
+    - name: s3
+      port: 8333
+      targetPort: s3
+      protocol: TCP
+    - name: filer
+      port: 8888
+      targetPort: filer
+      protocol: TCP

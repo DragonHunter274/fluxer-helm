@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+{{- $publicUrl := include "fluxer.publicUrl" . -}}
+{{- $domain := required "domain is required" .Values.domain -}}
+{{- $vapidEmail := .Values.secrets.vapidEmail | default (printf "admin@%s" $domain) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fluxer-config
+  namespace: {{ include "fluxer.namespace" . }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+data:
+  # Runtime environment
+  FLUXER_ENV: production
+  NODE_ENV: production
+  FLUXER_SELF_HOSTED: "true"
+
+  # Public URL
+  FLUXER_BASE_DOMAIN: {{ $domain | quote }}
+  FLUXER_PUBLIC_SCHEME: {{ .Values.scheme | default "https" | quote }}
+  FLUXER_PUBLIC_PORT: {{ .Values.port | default 443 | toString | quote }}
+  FLUXER_TRUST_CLIENT_IP_HEADER: "true"
+  FLUXER_CLIENT_IP_HEADER_NAME: x-forwarded-for
+
+  # PostgreSQL
+  FLUXER_DATABASE_BACKEND: postgres
+  FLUXER_POSTGRES_HOST: {{ .Values.postgres.host | default "postgres" | quote }}
+  FLUXER_POSTGRES_PORT: "5432"
+  FLUXER_POSTGRES_DATABASE: fluxer
+  FLUXER_POSTGRES_USERNAME: fluxer
+  FLUXER_POSTGRES_SSL: "false"
+
+  # Valkey (Redis)
+  FLUXER_KV_URL: redis://valkey:6379/0
+
+  # NATS
+  FLUXER_NATS_URL: nats://nats:4222
+  FLUXER_NATS_JETSTREAM_URL: nats://nats:4222
+  FLUXER_SVC_NATS_URL: nats://nats:4222
+  FLUXER_SVC_SHARD_COUNT: "1"
+
+  # Meilisearch
+  FLUXER_SEARCH_ENGINE: meilisearch
+  FLUXER_SEARCH_URL: http://meilisearch:7700
+
+  # SeaweedFS / S3
+  FLUXER_S3_ENDPOINT: http://seaweedfs:8333
+  FLUXER_S3_PUBLIC_ENDPOINT: http://seaweedfs:8333
+  FLUXER_S3_REGION: us-east-1
+  FLUXER_S3_ACCESS_KEY_ID: {{ .Values.s3AccessKey | quote }}
+  FLUXER_S3_FORCE_PATH_STYLE: "true"
+  FLUXER_S3_BUCKET_CDN: fluxer
+  FLUXER_S3_BUCKET_UPLOADS: fluxer-uploads
+  FLUXER_S3_BUCKET_DOWNLOADS: fluxer-downloads
+  FLUXER_S3_BUCKET_REPORTS: fluxer-reports
+  FLUXER_S3_BUCKET_HARVESTS: fluxer-harvests
+  AWS_ACCESS_KEY_ID: {{ .Values.s3AccessKey | quote }}
+  AWS_DEFAULT_REGION: us-east-1
+  AWS_EC2_METADATA_DISABLED: "true"
+
+  # LiveKit
+  FLUXER_LIVEKIT_ENABLED: {{ .Values.livekit.enabled | toString | quote }}
+  FLUXER_LIVEKIT_API_KEY: {{ .Values.livekitApiKey | quote }}
+  FLUXER_LIVEKIT_WEBHOOK_URL: http://api:8080/webhooks/livekit
+
+  # Email
+  FLUXER_EMAIL_ENABLED: {{ .Values.email.enabled | toString | quote }}
+  FLUXER_EMAIL_PROVIDER: {{ .Values.email.provider | default "none" | quote }}
+  FLUXER_EMAIL_FROM_EMAIL: {{ .Values.email.fromEmail | default "" | quote }}
+  FLUXER_EMAIL_FROM_NAME: {{ .Values.email.fromName | default "Fluxer" | quote }}
+  FLUXER_EMAIL_SMTP_HOST: {{ .Values.email.smtp.host | default "" | quote }}
+  FLUXER_EMAIL_SMTP_PORT: {{ .Values.email.smtp.port | default 587 | toString | quote }}
+  FLUXER_EMAIL_SMTP_USERNAME: {{ .Values.email.smtp.username | default "" | quote }}
+  FLUXER_EMAIL_SMTP_SECURE: {{ .Values.email.smtp.secure | toString | quote }}
+
+  # Disabled optional features
+  FLUXER_SMS_ENABLED: "false"
+  FLUXER_CAPTCHA_ENABLED: {{ .Values.captcha.enabled | toString | quote }}
+  FLUXER_CAPTCHA_PROVIDER: {{ .Values.captcha.provider | default "none" | quote }}
+  FLUXER_STRIPE_ENABLED: "false"
+  FLUXER_NCMEC_ENABLED: "false"
+  FLUXER_CLAMAV_ENABLED: "false"
+  FLUXER_DISCOVERY_ENABLED: {{ .Values.discovery.enabled | toString | quote }}
+
+  # VAPID email (non-secret)
+  FLUXER_VAPID_EMAIL: {{ $vapidEmail | quote }}
+
+  # Internal service endpoints
+  FLUXER_INTERNAL_API_ENDPOINT: http://api:8080
+  FLUXER_INTERNAL_GATEWAY_ENDPOINT: http://gateway:8080
+  FLUXER_INTERNAL_MEDIA_PROXY_ENDPOINT: http://media-proxy:8080
+  FLUXER_MEDIA_PROXY_ENDPOINT: http://media-proxy:8080
+  FLUXER_MEDIA_ENDPOINT: {{ printf "%s/media" $publicUrl | quote }}
+  FLUXER_MEDIA_PROXY_UPLOAD_RELAY_ENDPOINT: {{ printf "%s/media" $publicUrl | quote }}
+  FLUXER_MARKETING_ENDPOINT: {{ $publicUrl | quote }}

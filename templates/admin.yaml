@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+{{- $publicUrl := include "fluxer.publicUrl" . }}
+{{ include "fluxer.deployment" (dict
+  "name"     "admin"
+  "image"    "fluxer-admin"
+  "replicas" .Values.admin.replicas
+  "port"     8080
+  "noProbe"  true
+  "extraEnv" (list
+    (dict "name" "FLUXER_ADMIN_HOST"              "value" "0.0.0.0")
+    (dict "name" "FLUXER_ADMIN_PORT"              "value" "8080")
+    (dict "name" "FLUXER_ADMIN_BASE_PATH"         "value" "/admin")
+    (dict "name" "FLUXER_API_ENDPOINT"            "value" "http://api:8080")
+    (dict "name" "FLUXER_ADMIN_ENDPOINT"          "value" (printf "%s/admin" $publicUrl))
+    (dict "name" "FLUXER_APP_ENDPOINT"            "value" $publicUrl)
+    (dict "name" "FLUXER_MEDIA_ENDPOINT"          "value" (printf "%s/media" $publicUrl))
+    (dict "name" "FLUXER_STATIC_CDN_ENDPOINT"     "value" $publicUrl)
+    (dict "name" "FLUXER_ADMIN_OAUTH_REDIRECT_URI" "value" (printf "%s/admin/oauth2_callback" $publicUrl))
+  )
+  "resources" .Values.admin.resources
+  "context"   .
+) }}
+---
+{{ include "fluxer.service" (dict "name" "admin" "port" 8080 "context" .) }}

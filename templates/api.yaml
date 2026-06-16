@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+{{ include "fluxer.deployment" (dict
+  "name"           "api"
+  "image"          "fluxer-api"
+  "replicas"       .Values.api.replicas
+  "port"           8080
+  "startupSeconds" 120
+  "extraEnv"       (list
+    (dict "name" "FLUXER_API_PORT" "value" "8080")
+    (dict "name" "FLUXER_API_PRESIGNED_ATTACHMENT_UPLOADS_ENABLED" "value" "true")
+  )
+  "resources"      .Values.api.resources
+  "context"        .
+) }}
+---
+{{ include "fluxer.service" (dict "name" "api" "port" 8080 "context" .) }}

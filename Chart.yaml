@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+apiVersion: v2
+name: fluxer-self-hosted
+description: Self-hosted Fluxer on Kubernetes — deploys the full stack including infrastructure and all application services.
+type: application
+version: 0.1.0
+appVersion: v1

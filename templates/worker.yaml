@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Worker runs the same fluxer-api image but in worker mode.
+# It processes background jobs, cron tasks, and voice reconciliation.
+{{ include "fluxer.deployment" (dict
+  "name"     "worker"
+  "image"    "fluxer-api"
+  "replicas" .Values.worker.replicas
+  "port"     8080
+  "command"  (list "./node_modules/.bin/tsx" "src/WorkerEntrypoint.ts")
+  "noProbe"  true
+  "extraEnv" (list
+    (dict "name" "FLUXER_API_WORKER_MODE"                       "value" "all_lanes")
+    (dict "name" "FLUXER_API_WORKER_ENABLE_CRON_SCHEDULER"      "value" "true")
+    (dict "name" "FLUXER_API_WORKER_ENABLE_VOICE_RECONCILIATION" "value" "true")
+  )
+  "resources" .Values.worker.resources
+  "context"   .
+) }}

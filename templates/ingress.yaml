@@ -1,0 +1,359 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Path-based routing under a single hostname, mirroring the Caddyfile used in the
+# docker-compose self-hosting stack. Uses standard Kubernetes Ingress objects with
+# ingressClassName: traefik. Path stripping is handled by Traefik Middleware CRDs
+# (traefik.io/v1alpha1 for v3; use traefik.containo.us/v1alpha1 for Traefik v2)
+# referenced via the router.middlewares annotation.
+#
+# Route map:
+#   /api/*          → api:8080          (strip /api prefix)
+#   /gateway/*      → gateway:8080      (strip /gateway prefix; WebSocket native)
+#   /media/*        → media-proxy:8080  (strip /media prefix)
+#   /admin/*        → admin:8080        (strip /admin prefix)
+#   /livekit/*      → livekit:7880      (strip /livekit prefix)
+#   /fonts/* etc.   → static-proxy:8080 (path intact)
+#   /               → app-proxy:8080    (catch-all)
+#
+# HTTP→HTTPS redirect should be configured at the Traefik EntryPoint level.
+
+{{- if .Values.ingress.enabled }}
+{{- $domain := required "domain is required" .Values.domain -}}
+{{- $tlsSecretName := .Values.ingress.tls.secretName | default "fluxer-tls" -}}
+{{- $ns := include "fluxer.namespace" . -}}
+{{- $entryPoints := .Values.ingress.entryPoints | join "," -}}
+
+{{- /* Base annotations applied to every Ingress object */ -}}
+{{- $base := dict "traefik.ingress.kubernetes.io/router.entrypoints" $entryPoints -}}
+{{- if .Values.ingress.certManager.enabled -}}
+{{- $_ := set $base "cert-manager.io/cluster-issuer" .Values.ingress.certManager.clusterIssuer -}}
+{{- end -}}
+{{- range $k, $v := .Values.ingress.annotations -}}
+{{- $_ := set $base $k $v -}}
+{{- end -}}
+
+{{- /* Helper: build middleware annotation value: "<ns>-<name>@kubernetescrd" */ -}}
+{{- define "fluxer.traefikMiddleware" -}}
+{{- printf "%s-%s@kubernetescrd" .ns .name -}}
+{{- end -}}
+
+# ── Strip-prefix Middleware CRDs ────────────────────────────────────────────
+# Traefik does not support path rewriting via Ingress annotations alone; these
+# CRDs are the only way to strip a prefix before forwarding to the backend.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: fluxer-strip-api
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+spec:
+  stripPrefix:
+    prefixes:
+      - /api
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: fluxer-strip-gateway
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+spec:
+  stripPrefix:
+    prefixes:
+      - /gateway
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: fluxer-strip-media
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+spec:
+  stripPrefix:
+    prefixes:
+      - /media
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: fluxer-strip-admin
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+spec:
+  stripPrefix:
+    prefixes:
+      - /admin
+---
+{{- if .Values.livekit.enabled }}
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: fluxer-strip-livekit
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+spec:
+  stripPrefix:
+    prefixes:
+      - /livekit
+---
+{{- end }}
+
+{{- /* TLS block reused across every Ingress */ -}}
+{{- $tlsBlock := "" -}}
+{{- if .Values.ingress.tls.enabled -}}
+{{- $tlsBlock = printf "tls:\n  - hosts:\n      - %s\n    secretName: %s" $domain $tlsSecretName -}}
+{{- end -}}
+
+# ── /api → api ──────────────────────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fluxer-api
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml (merge (dict "traefik.ingress.kubernetes.io/router.middlewares"
+      (printf "%s-fluxer-strip-api@kubernetescrd" $ns)) $base) | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ $domain }}
+      secretName: {{ $tlsSecretName }}
+  {{- end }}
+  rules:
+    - host: {{ $domain }}
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port:
+                  number: 8080
+---
+# ── /gateway → gateway (WebSocket) ──────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fluxer-gateway
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml (merge (dict "traefik.ingress.kubernetes.io/router.middlewares"
+      (printf "%s-fluxer-strip-gateway@kubernetescrd" $ns)) $base) | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ $domain }}
+      secretName: {{ $tlsSecretName }}
+  {{- end }}
+  rules:
+    - host: {{ $domain }}
+      http:
+        paths:
+          - path: /gateway
+            pathType: Prefix
+            backend:
+              service:
+                name: gateway
+                port:
+                  number: 8080
+---
+# ── /media → media-proxy ────────────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fluxer-media
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml (merge (dict "traefik.ingress.kubernetes.io/router.middlewares"
+      (printf "%s-fluxer-strip-media@kubernetescrd" $ns)) $base) | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ $domain }}
+      secretName: {{ $tlsSecretName }}
+  {{- end }}
+  rules:
+    - host: {{ $domain }}
+      http:
+        paths:
+          - path: /media
+            pathType: Prefix
+            backend:
+              service:
+                name: media-proxy
+                port:
+                  number: 8080
+---
+# ── /admin → admin ──────────────────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fluxer-admin
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml (merge (dict "traefik.ingress.kubernetes.io/router.middlewares"
+      (printf "%s-fluxer-strip-admin@kubernetescrd" $ns)) $base) | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ $domain }}
+      secretName: {{ $tlsSecretName }}
+  {{- end }}
+  rules:
+    - host: {{ $domain }}
+      http:
+        paths:
+          - path: /admin
+            pathType: Prefix
+            backend:
+              service:
+                name: admin
+                port:
+                  number: 8080
+---
+{{- if .Values.livekit.enabled }}
+# ── /livekit → livekit ──────────────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fluxer-livekit
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml (merge (dict "traefik.ingress.kubernetes.io/router.middlewares"
+      (printf "%s-fluxer-strip-livekit@kubernetescrd" $ns)) $base) | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ $domain }}
+      secretName: {{ $tlsSecretName }}
+  {{- end }}
+  rules:
+    - host: {{ $domain }}
+      http:
+        paths:
+          - path: /livekit
+            pathType: Prefix
+            backend:
+              service:
+                name: livekit
+                port:
+                  number: 7880
+---
+{{- end }}
+
+# ── Static assets + catch-all ────────────────────────────────────────────────
+# No path stripping; full path is forwarded intact.
+# The catch-all (/) must be in a separate Ingress from the specific prefixes above
+# so Traefik's prefix-length priority ordering puts specific routes first.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fluxer-static
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml $base | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ $domain }}
+      secretName: {{ $tlsSecretName }}
+  {{- end }}
+  rules:
+    - host: {{ $domain }}
+      http:
+        paths:
+          - path: /fonts
+            pathType: Prefix
+            backend:
+              service:
+                name: static-proxy
+                port:
+                  number: 8080
+          - path: /web
+            pathType: Prefix
+            backend:
+              service:
+                name: static-proxy
+                port:
+                  number: 8080
+          - path: /emoji
+            pathType: Prefix
+            backend:
+              service:
+                name: static-proxy
+                port:
+                  number: 8080
+          - path: /libs
+            pathType: Prefix
+            backend:
+              service:
+                name: static-proxy
+                port:
+                  number: 8080
+          - path: /avatars
+            pathType: Prefix
+            backend:
+              service:
+                name: static-proxy
+                port:
+                  number: 8080
+          - path: /badges
+            pathType: Prefix
+            backend:
+              service:
+                name: static-proxy
+                port:
+                  number: 8080
+          - path: /desktop
+            pathType: Prefix
+            backend:
+              service:
+                name: static-proxy
+                port:
+                  number: 8080
+          - path: /embeds
+            pathType: Prefix
+            backend:
+              service:
+                name: static-proxy
+                port:
+                  number: 8080
+          # Catch-all — web client
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: app-proxy
+                port:
+                  number: 8080
+{{- end }}

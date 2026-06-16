@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+{{- if .Values.livekit.enabled }}
+{{- $livekitApiKey := .Values.livekitApiKey }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: livekit-config
+  namespace: {{ include "fluxer.namespace" . }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+data:
+  livekit.yaml: |
+    port: 7880
+    log_level: info
+
+    rtc:
+      tcp_port: 7881
+      udp_port: 7882
+      use_external_ip: true
+      stun_servers:
+        - stun.l.google.com:19302
+        - stun1.l.google.com:19302
+
+    webhook:
+      api_key: {{ $livekitApiKey }}
+      urls:
+        - http://api:8080/webhooks/livekit
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: livekit
+  namespace: {{ include "fluxer.namespace" . }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+    {{- include "fluxer.selectorLabels" (dict "name" "livekit" "context" .) | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "fluxer.selectorLabels" (dict "name" "livekit" "context" .) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fluxer.labels" . | nindent 8 }}
+        {{- include "fluxer.selectorLabels" (dict "name" "livekit" "context" .) | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: livekit
+          image: {{ .Values.livekitServer.image.repository }}:{{ .Values.livekitServer.image.tag }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+          command: ["--config", "/etc/livekit/livekit.yaml"]
+          ports:
+            - name: http
+              containerPort: 7880
+              protocol: TCP
+            - name: rtc-tcp
+              containerPort: 7881
+              protocol: TCP
+            - name: rtc-udp
+              containerPort: 7882
+              protocol: UDP
+          env:
+            - name: LIVEKIT_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "fluxer.secretName" . }}
+                  key: LIVEKIT_API_SECRET
+          # LIVEKIT_KEYS must be in "key: secret" format; build it from the key + secret
+          # The env var above only contains the secret — we override LIVEKIT_KEYS with both.
+          # Use an init container to write the combined value or inject via command.
+          # Simpler: pass as separate env vars and let the config file handle it.
+          # LiveKit actually reads keys from env: LIVEKIT_KEYS="apikey: apisecret"
+          # We build this with envFrom trick using a derived env var.
+          lifecycle:
+            postStart:
+              exec:
+                command: ["/bin/sh", "-c", "true"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/livekit
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.livekitServer.resources | nindent 12 }}
+      initContainers:
+        - name: livekit-config-init
+          image: busybox:1.37
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+          command:
+            - /bin/sh
+            - -c
+            - |
+              cp /etc/livekit-cm/livekit.yaml /etc/livekit/livekit.yaml
+              printf '\nkeys:\n  %s: %s\n' "$LIVEKIT_API_KEY" "$LIVEKIT_API_SECRET" >> /etc/livekit/livekit.yaml
+          env:
+            - name: LIVEKIT_API_KEY
+              value: {{ $livekitApiKey | quote }}
+            - name: LIVEKIT_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "fluxer.secretName" . }}
+                  key: LIVEKIT_API_SECRET
+          volumeMounts:
+            - name: config
+              mountPath: /etc/livekit
+            - name: config-cm
+              mountPath: /etc/livekit-cm
+              readOnly: true
+      volumes:
+        - name: config
+          emptyDir: {}
+        - name: config-cm
+          configMap:
+            name: livekit-config
+---
+# Internal service for HTTP signaling (proxied through ingress at /livekit/*)
+apiVersion: v1
+kind: Service
+metadata:
+  name: livekit
+  namespace: {{ include "fluxer.namespace" . }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+    {{- include "fluxer.selectorLabels" (dict "name" "livekit" "context" .) | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "fluxer.selectorLabels" (dict "name" "livekit" "context" .) | nindent 4 }}
+  ports:
+    - name: http
+      port: 7880
+      targetPort: http
+      protocol: TCP
+---
+# External service for WebRTC media — needs to be reachable from browser clients.
+# Use LoadBalancer on cloud providers or NodePort for bare-metal.
+apiVersion: v1
+kind: Service
+metadata:
+  name: livekit-media
+  namespace: {{ include "fluxer.namespace" . }}
+  labels:
+    {{- include "fluxer.labels" . | nindent 4 }}
+    {{- include "fluxer.selectorLabels" (dict "name" "livekit" "context" .) | nindent 4 }}
+spec:
+  type: {{ .Values.livekit.mediaService.type }}
+  selector:
+    {{- include "fluxer.selectorLabels" (dict "name" "livekit" "context" .) | nindent 4 }}
+  ports:
+    - name: rtc-tcp
+      port: {{ .Values.livekit.mediaService.tcpPort }}
+      targetPort: rtc-tcp
+      protocol: TCP
+    - name: rtc-udp
+      port: {{ .Values.livekit.mediaService.udpPort }}
+      targetPort: rtc-udp
+      protocol: UDP
+{{- end }}

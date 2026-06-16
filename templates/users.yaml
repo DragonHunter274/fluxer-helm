@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+{{ include "fluxer.deployment" (dict
+  "name"     "users"
+  "image"    "fluxer-users"
+  "replicas" .Values.users.routerReplicas
+  "port"     8080
+  "noProbe"  true
+  "extraEnv" (list
+    (dict "name" "FLUXER_SVC_MODE" "value" "router")
+  )
+  "resources" .Values.users.resources
+  "context"   .
+) }}
+---
+{{ include "fluxer.service" (dict "name" "users" "port" 8080 "context" .) }}
+---
+{{ include "fluxer.deployment" (dict
+  "name"     "users-shard"
+  "image"    "fluxer-users"
+  "replicas" .Values.users.shardReplicas
+  "port"     8080
+  "noProbe"  true
+  "extraEnv" (list
+    (dict "name" "FLUXER_SVC_MODE"     "value" "shard")
+    (dict "name" "FLUXER_SVC_SHARD_ID" "value" "0")
+  )
+  "resources" .Values.users.resources
+  "context"   .
+) }}

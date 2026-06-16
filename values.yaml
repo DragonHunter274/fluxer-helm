@@ -1,0 +1,326 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# ───────────────────────────────────────────────
+# Required: public hostname, e.g. chat.example.com
+# ───────────────────────────────────────────────
+domain: ""
+scheme: https
+port: 443
+
+# ───────────────────────────────────────────────
+# Kubernetes namespace
+# ───────────────────────────────────────────────
+namespace: fluxer
+
+# ───────────────────────────────────────────────
+# Fluxer application images
+# ───────────────────────────────────────────────
+image:
+  registry: ghcr.io/fluxerapp
+  tag: v1
+  pullSecrets: []
+
+# ───────────────────────────────────────────────
+# Secrets
+#
+# Option A (recommended for production): create the Secret yourself and set
+# existingSecretName to its name. Every key in the Secret is injected as an
+# environment variable into every Fluxer service.
+#
+# Option B: fill in the values below and Helm will create the Secret.
+# ───────────────────────────────────────────────
+existingSecretName: ""
+
+secrets:
+  postgresPassword: ""
+  meilisearchMasterKey: ""
+  # SeaweedFS S3-compatible credentials
+  s3SecretKey: ""
+  # LiveKit API secret
+  livekitApiSecret: ""
+  # Application secrets — generate with: openssl rand -hex 32
+  sudoModeSecret: ""
+  connectionInitiationSecret: ""
+  gatewayRpcAuthToken: ""
+  mediaProxySecretKey: ""
+  # Generate with: openssl rand -base64 32
+  mediaProxyUploadRelaySecretBase64: ""
+  adminSecretKeyBase: ""
+  adminOauthClientSecret: ""
+  # VAPID keys — generate with: npx web-push generate-vapid-keys --json
+  vapidPublicKey: ""
+  vapidPrivateKey: ""
+  # Defaults to admin@<domain>
+  vapidEmail: ""
+  # SMTP password (only needed when email.enabled=true)
+  smtpPassword: ""
+
+# ───────────────────────────────────────────────
+# Non-secret application identifiers
+# ───────────────────────────────────────────────
+s3AccessKey: fluxer
+livekitApiKey: fluxer
+
+# ───────────────────────────────────────────────
+# Optional features
+# ───────────────────────────────────────────────
+email:
+  enabled: false
+  provider: smtp
+  fromEmail: ""
+  fromName: Fluxer
+  smtp:
+    host: ""
+    port: 587
+    username: ""
+    secure: true
+
+captcha:
+  enabled: false
+  provider: ""
+
+discovery:
+  enabled: true
+
+livekit:
+  enabled: true
+  # Service type for WebRTC media ports. Use LoadBalancer on cloud providers
+  # that support it; NodePort if you need to configure ports manually.
+  mediaService:
+    type: LoadBalancer
+    tcpPort: 7881
+    udpPort: 7882
+
+# ───────────────────────────────────────────────
+# Infrastructure — PostgreSQL
+#
+# Set enabled: false when using an external cluster (e.g. CloudNativePG).
+# Set host to the read-write service of that cluster.
+# ───────────────────────────────────────────────
+postgres:
+  enabled: true
+  host: postgres
+  image:
+    repository: postgres
+    tag: "16-alpine"
+  persistence:
+    size: 20Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+# ───────────────────────────────────────────────
+# Infrastructure — Valkey (Redis-compatible KV)
+# ───────────────────────────────────────────────
+valkey:
+  image:
+    repository: valkey/valkey
+    tag: "8.1-alpine"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+# ───────────────────────────────────────────────
+# Infrastructure — NATS (with JetStream)
+# ───────────────────────────────────────────────
+nats:
+  image:
+    repository: nats
+    tag: "2.14-alpine"
+  persistence:
+    size: 5Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+# ───────────────────────────────────────────────
+# Infrastructure — Meilisearch
+# ───────────────────────────────────────────────
+meilisearch:
+  image:
+    repository: getmeili/meilisearch
+    tag: "v1.12"
+  persistence:
+    size: 10Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 2Gi
+
+# ───────────────────────────────────────────────
+# Infrastructure — SeaweedFS (S3-compatible object storage)
+# ───────────────────────────────────────────────
+seaweedfs:
+  image:
+    repository: chrislusf/seaweedfs
+    tag: "4.34"
+  persistence:
+    size: 50Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+# ───────────────────────────────────────────────
+# Infrastructure — LiveKit server
+# ───────────────────────────────────────────────
+livekitServer:
+  image:
+    repository: livekit/livekit-server
+    tag: "v1.12.0"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+# ───────────────────────────────────────────────
+# Fluxer application services
+# ───────────────────────────────────────────────
+api:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
+
+worker:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+
+gateway:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 2Gi
+
+mediaProxy:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+staticProxy:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+
+appProxy:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
+admin:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+# Micro-services (each has a stateless router + a stateful shard)
+snowflakes:
+  routerReplicas: 1
+  shardReplicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+
+users:
+  routerReplicas: 1
+  shardReplicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
+messages:
+  routerReplicas: 1
+  shardReplicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
+unfurl:
+  routerReplicas: 1
+  shardReplicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
+# ───────────────────────────────────────────────
+# Ingress — path-based routing under a single hostname
+# Uses standard Kubernetes Ingress with Traefik as the controller.
+# Path stripping requires Traefik Middleware CRDs (traefik.io/v1alpha1).
+# Use traefik.containo.us/v1alpha1 instead if you are on Traefik v2.
+# ───────────────────────────────────────────────
+ingress:
+  enabled: true
+  className: traefik
+  # Entry points Traefik should bind for these routes.
+  # Must match the entry point names in your Traefik static config.
+  entryPoints:
+    - websecure
+  # Extra annotations merged onto every Ingress object.
+  annotations: {}
+  tls:
+    enabled: true
+    # If empty, defaults to fluxer-tls. Set this if you manage the Secret yourself.
+    secretName: ""
+  certManager:
+    enabled: false
+    # Name of a cert-manager ClusterIssuer. When enabled, the chart adds
+    # cert-manager.io/cluster-issuer to each Ingress so cert-manager issues
+    # the TLS certificate automatically.
+    clusterIssuer: ""

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+{{ include "fluxer.deployment" (dict
+  "name"      "static-proxy"
+  "image"     "fluxer-static"
+  "replicas"  .Values.staticProxy.replicas
+  "port"      8080
+  "noProbe"   true
+  "resources" .Values.staticProxy.resources
+  "context"   .
+) }}
+---
+{{ include "fluxer.service" (dict "name" "static-proxy" "port" 8080 "context" .) }}
